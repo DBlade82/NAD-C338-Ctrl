@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Awaitable
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -31,6 +32,15 @@ from .const import (
     MAX_VOLUME,
     MIN_VOLUME,
     SOURCES,
+)
+
+_CAST_MEDIA_ATTRIBUTES = (
+    "media_title",
+    "media_artist",
+    "media_album_name",
+    "media_duration",
+    "media_position",
+    "media_position_updated_at",
 )
 
 
@@ -98,12 +108,54 @@ class NadMediaPlayer(MediaPlayerEntity):
                 return picture
         return None
 
+    def _cast_media(self, attribute: str) -> Any:
+        """Return a Cast media attribute while the amplifier is on and Cast is active."""
+        if not self._cast_entity or not self.available or not self._client.state.power:
+            return None
+        state = self.hass.states.get(self._cast_entity)
+        if state is None or state.state not in ("playing", "paused", "buffering"):
+            return None
+        return state.attributes.get(attribute)
+
     @callback
     def _cast_changed(self, event: Event[EventStateChangedData]) -> None:
-        if self._cast_picture(event.data["old_state"]) != self._cast_picture(
-            event.data["new_state"]
+        old, new = event.data["old_state"], event.data["new_state"]
+        if self._cast_picture(old) != self._cast_picture(new) or any(
+            (old.attributes.get(a) if old else None)
+            != (new.attributes.get(a) if new else None)
+            for a in _CAST_MEDIA_ATTRIBUTES
         ):
             self.async_write_ha_state()
+
+    @property
+    def media_title(self) -> str | None:
+        """Return the active Cast title."""
+        return self._cast_media("media_title")
+
+    @property
+    def media_artist(self) -> str | None:
+        """Return the active Cast artist."""
+        return self._cast_media("media_artist")
+
+    @property
+    def media_album_name(self) -> str | None:
+        """Return the active Cast album."""
+        return self._cast_media("media_album_name")
+
+    @property
+    def media_duration(self) -> int | None:
+        """Return the active Cast duration in seconds."""
+        return self._cast_media("media_duration")
+
+    @property
+    def media_position(self) -> int | None:
+        """Return the active Cast position in seconds."""
+        return self._cast_media("media_position")
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        """Return when the Cast position was last reported."""
+        return self._cast_media("media_position_updated_at")
 
     @property
     def entity_picture(self) -> str | None:
