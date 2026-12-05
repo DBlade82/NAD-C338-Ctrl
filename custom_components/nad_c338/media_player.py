@@ -42,6 +42,7 @@ _CAST_MEDIA_ATTRIBUTES = (
     "media_position",
     "media_position_updated_at",
 )
+_CAST_ACTIVE_STATES = ("playing", "paused", "buffering")
 
 
 async def async_setup_entry(
@@ -100,7 +101,7 @@ class NadMediaPlayer(MediaPlayerEntity):
 
     @staticmethod
     def _cast_picture(state: State | None) -> str | None:
-        if state is None or state.state not in ("playing", "paused", "buffering"):
+        if state is None or state.state not in _CAST_ACTIVE_STATES:
             return None
         for attribute in ("entity_picture_local", "entity_picture"):
             picture = state.attributes.get(attribute)
@@ -113,17 +114,22 @@ class NadMediaPlayer(MediaPlayerEntity):
         if not self._cast_entity or not self.available or not self._client.state.power:
             return None
         state = self.hass.states.get(self._cast_entity)
-        if state is None or state.state not in ("playing", "paused", "buffering"):
+        if state is None or state.state not in _CAST_ACTIVE_STATES:
             return None
         return state.attributes.get(attribute)
 
     @callback
     def _cast_changed(self, event: Event[EventStateChangedData]) -> None:
         old, new = event.data["old_state"], event.data["new_state"]
-        if self._cast_picture(old) != self._cast_picture(new) or any(
-            (old.attributes.get(a) if old else None)
-            != (new.attributes.get(a) if new else None)
-            for a in _CAST_MEDIA_ATTRIBUTES
+        if (
+            (old is not None and old.state in _CAST_ACTIVE_STATES)
+            != (new is not None and new.state in _CAST_ACTIVE_STATES)
+            or self._cast_picture(old) != self._cast_picture(new)
+            or any(
+                (old.attributes.get(a) if old else None)
+                != (new.attributes.get(a) if new else None)
+                for a in _CAST_MEDIA_ATTRIBUTES
+            )
         ):
             self.async_write_ha_state()
 

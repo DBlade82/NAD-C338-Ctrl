@@ -19,8 +19,9 @@ not ready for general use can be marked as prereleases.
 ## Current status
 
 M1 through M4 are complete. M4 controls passed supervised hardware acceptance.
-Version `1.1.0` adds optional Chromecast cover art. Marketplace installation of beta.2
-succeeded; update and installation through older HACS versions remain unverified.
+Version `1.2.0` adds Chromecast playback metadata. Marketplace installation of
+beta.2 succeeded; update and installation through older HACS versions remain
+unverified.
 Brightness tests pass against a simulator and through the integration client
 on the amplifier; Home Assistant UI testing on the device remains. See
 [protocol research](protocol-research.md) and

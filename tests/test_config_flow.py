@@ -3,6 +3,7 @@
 import asyncio
 import shutil
 from collections.abc import AsyncIterator, Callable, Coroutine
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -256,8 +257,8 @@ async def test_invalid_model_and_reconfigure_duplicate(
 
 
 async def test_cast_cover_options_and_live_updates(
-    hass: HomeAssistant,
     amplifier: tuple[FakeAmplifier, int],
+    hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Track only the selected Cast entity and clear artwork when inactive."""
@@ -304,6 +305,48 @@ async def test_cast_cover_options_and_live_updates(
         "https://example.com/one.jpg"
     )
     assert entry.options[CONF_MAX_VOLUME] == -40.0
+
+    metadata = {
+        "media_title": "Track",
+        "media_artist": "Artist",
+        "media_album_name": "Album",
+        "media_duration": 240,
+        "media_position": 30,
+        "media_position_updated_at": datetime(2026, 12, 5, tzinfo=UTC),
+    }
+    hass.states.async_set(cast.entity_id, "playing", metadata)
+    await hass.async_block_till_done()
+    for key, value in metadata.items():
+        assert entity_state(hass, nad).attributes[key] == value
+    metadata["media_position"] = 45
+    hass.states.async_set(cast.entity_id, "playing", metadata)
+    await hass.async_block_till_done()
+    assert entity_state(hass, nad).attributes["media_position"] == 45
+    hass.states.async_set(cast.entity_id, "idle", metadata)
+    await hass.async_block_till_done()
+    assert all(key not in entity_state(hass, nad).attributes for key in metadata)
+    hass.states.async_set(cast.entity_id, "playing", metadata)
+    await hass.async_block_till_done()
+    assert entity_state(hass, nad).attributes["media_title"] == "Track"
+    hass.states.async_set(cast.entity_id, "unavailable", metadata)
+    await hass.async_block_till_done()
+    assert all(key not in entity_state(hass, nad).attributes for key in metadata)
+    hass.states.async_set(cast.entity_id, "playing", metadata)
+    await hass.async_block_till_done()
+    await device.broadcast(b"Main.Power=Off\r\n")
+    async with asyncio.timeout(2):
+        while entity_state(hass, nad).state != "off":
+            await asyncio.sleep(0.01)
+    assert all(key not in entity_state(hass, nad).attributes for key in metadata)
+    await device.broadcast(b"Main.Power=On\r\n")
+    async with asyncio.timeout(2):
+        while entity_state(hass, nad).state != "on":
+            await asyncio.sleep(0.01)
+    assert entity_state(hass, nad).attributes["media_title"] == "Track"
+    hass.states.async_set(
+        cast.entity_id, "playing", {"entity_picture": "https://example.com/one.jpg"}
+    )
+    await hass.async_block_till_done()
 
     await device.broadcast(b"Main.Power=Off\r\n")
     async with asyncio.timeout(2):
