@@ -61,7 +61,7 @@ For manual installation from a locally built ZIP or release asset:
    **NAD C 338** and enter the amplifier's hostname or IP address.
 3. Use the integration options to configure the optional maximum and volume
    increment. Leave the maximum unset to use the device maximum. Optionally
-   select a Google Cast media player to display its cover art.
+   select a Google Cast media player to display its cover art, artist, title and progress.
 
 The amplifier must be network reachable. Network standby must be enabled for
 wake; ECO standby and the rear power switch can prevent network wake. Use
