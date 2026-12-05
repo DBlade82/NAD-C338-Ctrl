@@ -1,13 +1,19 @@
 """Tests for Home Assistant amplifier controls."""
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.components.media_player import (
+    DATA_COMPONENT,
+    MediaPlayerEntity,
+    MediaPlayerEntityFeature,
+    MediaPlayerState,
+)
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from test_config_flow import use_simulated_device
 from test_control_client import ControlDevice, writes
@@ -21,7 +27,12 @@ from custom_components.nad_c338.client import (
     NadConnectionError,
     NadState,
 )
-from custom_components.nad_c338.const import CONF_MAX_VOLUME, CONF_VOLUME_STEP, DOMAIN
+from custom_components.nad_c338.const import (
+    CONF_CAST_ENTITY,
+    CONF_MAX_VOLUME,
+    CONF_VOLUME_STEP,
+    DOMAIN,
+)
 from custom_components.nad_c338.media_player import NadMediaPlayer
 
 pytest_plugins = ("test_config_flow", "test_control_client")
@@ -54,7 +65,7 @@ def client() -> MagicMock:
 
 
 def make_entity(
-    client: MagicMock, options: dict[str, float] | None = None
+    client: MagicMock, options: Mapping[str, float | str] | None = None
 ) -> NadMediaPlayer:
     """Create an entity with specified entry options."""
     entry = MagicMock()
@@ -217,6 +228,142 @@ async def test_unexpected_error_is_not_swallowed(client: MagicMock) -> None:
     client.async_turn_off.side_effect = RuntimeError("bug")
     with pytest.raises(RuntimeError, match="bug"):
         await make_entity(client).async_turn_off()
+
+
+async def test_cast_transport_features_and_actions(
+    hass: HomeAssistant, client: MagicMock
+) -> None:
+    """Forward only supported transport actions to an active Cast entity."""
+    entity = make_entity(client, {CONF_CAST_ENTITY: "media_player.cast"})
+    entity.hass = hass
+    entity.entity_id = "media_player.nad"
+    base = entity._attr_supported_features
+    transport = (
+        MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.NEXT_TRACK
+        | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    )
+    hass.states.async_set(
+        "media_player.cast", "playing", {"supported_features": int(transport)}
+    )
+    assert entity.state == "playing"
+    assert entity.supported_features == base | transport
+    calls: list[ServiceCall] = []
+
+    async def record(call: ServiceCall) -> None:
+        calls.append(call)
+
+    for service in (
+        "media_play",
+        "media_pause",
+        "media_next_track",
+        "media_previous_track",
+    ):
+        hass.services.async_register("media_player", service, record)
+    await entity.async_media_play()
+    await entity.async_media_pause()
+    await entity.async_media_next_track()
+    await entity.async_media_previous_track()
+    assert [call.service for call in calls] == [
+        "media_play",
+        "media_pause",
+        "media_next_track",
+        "media_previous_track",
+    ]
+    assert all(call.data["entity_id"] == "media_player.cast" for call in calls)
+
+    async def fail(call: ServiceCall) -> None:
+        raise HomeAssistantError("Cast playback failed")
+
+    hass.services.async_register("media_player", "media_pause", fail)
+    with pytest.raises(HomeAssistantError, match="Cast playback failed"):
+        await entity.async_media_pause()
+    hass.states.async_set(
+        "media_player.cast", "paused", {"supported_features": int(transport.PLAY)}
+    )
+    assert entity.state == "paused"
+    assert entity.supported_features == base | transport.PLAY
+    with pytest.raises(ServiceValidationError):
+        await entity.async_media_next_track()
+    client.state.power = False
+    assert entity.state == "off"
+    assert entity.supported_features == base
+    with pytest.raises(ServiceValidationError):
+        await entity.async_media_play()
+    client.state.power = True
+    hass.states.async_set("media_player.cast", "unavailable")
+    assert entity.state == "on"
+    assert entity.supported_features == base
+    with pytest.raises(ServiceValidationError):
+        await entity.async_media_play()
+    assert len(calls) == 4
+
+
+async def test_cast_transport_through_home_assistant(
+    hass: HomeAssistant, client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Route Home Assistant playback actions to the selected Cast entity."""
+    monkeypatch.setattr(integration, "NadClient", MagicMock(return_value=client))
+    monkeypatch.setattr(
+        config_flow.NadConfigFlow, "_validate_host", AsyncMock(return_value=None)
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "amplifier.example"}
+    )
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    nad_id = hass.states.async_all("media_player")[0].entity_id
+
+    class CastPlayer(MediaPlayerEntity):
+        _attr_name = "Test Cast"
+        _attr_state = MediaPlayerState.PLAYING
+        _attr_supported_features = (
+            MediaPlayerEntityFeature.PLAY
+            | MediaPlayerEntityFeature.PAUSE
+            | MediaPlayerEntityFeature.NEXT_TRACK
+            | MediaPlayerEntityFeature.PREVIOUS_TRACK
+        )
+
+        def __init__(self) -> None:
+            self.actions: list[str] = []
+
+        async def async_media_play(self) -> None:
+            self.actions.append("play")
+
+        async def async_media_pause(self) -> None:
+            self.actions.append("pause")
+
+        async def async_media_next_track(self) -> None:
+            self.actions.append("next")
+
+        async def async_media_previous_track(self) -> None:
+            self.actions.append("previous")
+
+    cast = CastPlayer()
+    await hass.data[DATA_COMPONENT].async_add_entities([cast])
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_CAST_ENTITY: cast.entity_id}
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(nad_id)
+    assert state is not None
+    assert state.state == "playing"
+    for service in (
+        "media_play",
+        "media_pause",
+        "media_next_track",
+        "media_previous_track",
+    ):
+        await hass.services.async_call(
+            "media_player", service, {"entity_id": nad_id}, blocking=True
+        )
+    assert cast.actions == ["play", "pause", "next", "previous"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_home_assistant_service_dispatch(

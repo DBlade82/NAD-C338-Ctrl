@@ -19,7 +19,7 @@ not ready for general use can be marked as prereleases.
 ## Current status
 
 M1 through M4 are complete. M4 controls passed supervised hardware acceptance.
-Version `1.2.0` adds Chromecast playback metadata. Marketplace installation of
+Version `1.3.0` adds Chromecast playback controls. Marketplace installation of
 beta.2 succeeded; update and installation through older HACS versions remain
 unverified.
 Brightness tests pass against a simulator and through the integration client
@@ -169,7 +169,11 @@ selected through Home Assistant and verified on the target device.
 implemented and tested with simulated Home Assistant states; actual Cast and
 Home Assistant UI validation remain.
 
-**Requirement:** FR-18.
+Cast playback state and supported play, pause, next, and previous actions are
+also forwarded to the NAD entity. Simulator coverage includes feature changes
+and service calls; real-device Home Assistant UI validation remains.
+
+**Requirements:** FR-18, FR-19.
 
 ## Risks and decisions
 

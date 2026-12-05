@@ -13,6 +13,7 @@ import pytest_asyncio
 from conftest import LOCALHOST, FakeAmplifier
 from homeassistant import loader
 from homeassistant.auth import auth_manager_from_config
+from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.config_entries import ConfigEntries, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, State
@@ -307,6 +308,7 @@ async def test_cast_cover_options_and_live_updates(
     assert entry.options[CONF_MAX_VOLUME] == -40.0
 
     metadata = {
+        "media_content_type": "music",
         "media_title": "Track",
         "media_artist": "Artist",
         "media_album_name": "Album",
@@ -316,6 +318,19 @@ async def test_cast_cover_options_and_live_updates(
     }
     hass.states.async_set(cast.entity_id, "playing", metadata)
     await hass.async_block_till_done()
+    assert entity_state(hass, nad).state == "playing"
+    assert entity_state(hass, nad).attributes["amplifier_power"] == "on"
+    initial_features = entity_state(hass, nad).attributes["supported_features"]
+    metadata["supported_features"] = int(MediaPlayerEntityFeature.PAUSE)
+    hass.states.async_set(cast.entity_id, "playing", metadata)
+    await hass.async_block_till_done()
+    assert entity_state(hass, nad).attributes["supported_features"] == (
+        initial_features | MediaPlayerEntityFeature.PAUSE
+    )
+    metadata.pop("supported_features")
+    hass.states.async_set(cast.entity_id, "playing", metadata)
+    await hass.async_block_till_done()
+    assert entity_state(hass, nad).attributes["supported_features"] == initial_features
     for key, value in metadata.items():
         assert entity_state(hass, nad).attributes[key] == value
     metadata["media_position"] = 45
@@ -328,6 +343,9 @@ async def test_cast_cover_options_and_live_updates(
     hass.states.async_set(cast.entity_id, "playing", metadata)
     await hass.async_block_till_done()
     assert entity_state(hass, nad).attributes["media_title"] == "Track"
+    hass.states.async_set(cast.entity_id, "paused", metadata)
+    await hass.async_block_till_done()
+    assert entity_state(hass, nad).state == "paused"
     hass.states.async_set(cast.entity_id, "unavailable", metadata)
     await hass.async_block_till_done()
     assert all(key not in entity_state(hass, nad).attributes for key in metadata)
@@ -338,9 +356,10 @@ async def test_cast_cover_options_and_live_updates(
         while entity_state(hass, nad).state != "off":
             await asyncio.sleep(0.01)
     assert all(key not in entity_state(hass, nad).attributes for key in metadata)
+    assert entity_state(hass, nad).attributes["amplifier_power"] == "off"
     await device.broadcast(b"Main.Power=On\r\n")
     async with asyncio.timeout(2):
-        while entity_state(hass, nad).state != "on":
+        while entity_state(hass, nad).state != "playing":
             await asyncio.sleep(0.01)
     assert entity_state(hass, nad).attributes["media_title"] == "Track"
     hass.states.async_set(
@@ -355,7 +374,7 @@ async def test_cast_cover_options_and_live_updates(
     assert "entity_picture" not in entity_state(hass, nad).attributes
     await device.broadcast(b"Main.Power=On\r\n")
     async with asyncio.timeout(2):
-        while entity_state(hass, nad).state != "on":
+        while entity_state(hass, nad).state != "playing":
             await asyncio.sleep(0.01)
     assert entity_state(hass, nad).attributes["entity_picture"] == (
         "https://example.com/one.jpg"

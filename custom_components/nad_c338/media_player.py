@@ -6,11 +6,13 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_CONTENT_TYPE,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
 )
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -35,6 +37,7 @@ from .const import (
 )
 
 _CAST_MEDIA_ATTRIBUTES = (
+    "media_content_type",
     "media_title",
     "media_artist",
     "media_album_name",
@@ -43,6 +46,12 @@ _CAST_MEDIA_ATTRIBUTES = (
     "media_position_updated_at",
 )
 _CAST_ACTIVE_STATES = ("playing", "paused", "buffering")
+_CAST_TRANSPORT_FEATURES = (
+    MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.PAUSE
+    | MediaPlayerEntityFeature.NEXT_TRACK
+    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+)
 
 
 async def async_setup_entry(
@@ -111,20 +120,30 @@ class NadMediaPlayer(MediaPlayerEntity):
 
     def _cast_media(self, attribute: str) -> Any:
         """Return a Cast media attribute while the amplifier is on and Cast is active."""
-        if not self._cast_entity or not self.available or not self._client.state.power:
+        state = self._active_cast()
+        return state.attributes.get(attribute) if state is not None else None
+
+    def _active_cast(self) -> State | None:
+        if (
+            not self._cast_entity
+            or self._cast_entity == self.entity_id
+            or not self.available
+            or not self._client.state.power
+        ):
             return None
         state = self.hass.states.get(self._cast_entity)
         if state is None or state.state not in _CAST_ACTIVE_STATES:
             return None
-        return state.attributes.get(attribute)
+        return state
 
     @callback
     def _cast_changed(self, event: Event[EventStateChangedData]) -> None:
         old, new = event.data["old_state"], event.data["new_state"]
         if (
-            (old is not None and old.state in _CAST_ACTIVE_STATES)
-            != (new is not None and new.state in _CAST_ACTIVE_STATES)
+            (old.state if old else None) != (new.state if new else None)
             or self._cast_picture(old) != self._cast_picture(new)
+            or (old.attributes.get(ATTR_SUPPORTED_FEATURES) if old else None)
+            != (new.attributes.get(ATTR_SUPPORTED_FEATURES) if new else None)
             or any(
                 (old.attributes.get(a) if old else None)
                 != (new.attributes.get(a) if new else None)
@@ -132,6 +151,24 @@ class NadMediaPlayer(MediaPlayerEntity):
             )
         ):
             self.async_write_ha_state()
+
+    @property
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        """Expose only the active Cast player's supported transport actions."""
+        features = self._attr_supported_features
+        cast = self._active_cast()
+        if cast is not None:
+            supported = cast.attributes.get(ATTR_SUPPORTED_FEATURES)
+            if isinstance(supported, int) and not isinstance(supported, bool):
+                features |= (
+                    MediaPlayerEntityFeature(supported) & _CAST_TRANSPORT_FEATURES
+                )
+        return features
+
+    @property
+    def media_content_type(self) -> str | None:
+        """Return the Cast media type for Home Assistant's media display."""
+        return self._cast_media(ATTR_MEDIA_CONTENT_TYPE)
 
     @property
     def media_title(self) -> str | None:
@@ -177,11 +214,14 @@ class NadMediaPlayer(MediaPlayerEntity):
 
     @property
     def state(self) -> MediaPlayerState | None:
-        """Return the amplifier power state."""
+        """Return power or active Cast playback state."""
         power = self._client.state.power
         if power is None:
             return None
-        return MediaPlayerState.ON if power else MediaPlayerState.OFF
+        if not power:
+            return MediaPlayerState.OFF
+        cast = self._active_cast()
+        return MediaPlayerState(cast.state) if cast is not None else MediaPlayerState.ON
 
     @property
     def volume_level(self) -> float | None:
@@ -208,6 +248,13 @@ class NadMediaPlayer(MediaPlayerEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Retain reported status even when Home Assistant hides off-state fields."""
         return {
+            "amplifier_power": (
+                None
+                if self._client.state.power is None
+                else "on"
+                if self._client.state.power
+                else "off"
+            ),
             "volume_db": self._client.state.volume,
             "amplifier_source": self._client.state.source,
             "amplifier_muted": self._client.state.mute,
@@ -222,6 +269,40 @@ class NadMediaPlayer(MediaPlayerEntity):
             raise HomeAssistantError(
                 f"{LOG_PREFIX} Unable to control amplifier: {err}"
             ) from err
+
+    async def _cast_action(
+        self, service: str, feature: MediaPlayerEntityFeature
+    ) -> None:
+        cast = self._active_cast()
+        if cast is None or not self.supported_features & feature:
+            raise ServiceValidationError(
+                f"{LOG_PREFIX} Chromecast playback action unavailable: {service}"
+            )
+        await self.hass.services.async_call(
+            "media_player",
+            service,
+            {ATTR_ENTITY_ID: cast.entity_id},
+            blocking=True,
+            context=self._context,
+        )
+
+    async def async_media_play(self) -> None:
+        """Resume playback on the selected Chromecast."""
+        await self._cast_action("media_play", MediaPlayerEntityFeature.PLAY)
+
+    async def async_media_pause(self) -> None:
+        """Pause playback on the selected Chromecast."""
+        await self._cast_action("media_pause", MediaPlayerEntityFeature.PAUSE)
+
+    async def async_media_next_track(self) -> None:
+        """Skip to the next track on the selected Chromecast."""
+        await self._cast_action("media_next_track", MediaPlayerEntityFeature.NEXT_TRACK)
+
+    async def async_media_previous_track(self) -> None:
+        """Return to the previous track on the selected Chromecast."""
+        await self._cast_action(
+            "media_previous_track", MediaPlayerEntityFeature.PREVIOUS_TRACK
+        )
 
     async def async_turn_on(self) -> None:
         """Turn on the amplifier, applying the configured volume limit."""

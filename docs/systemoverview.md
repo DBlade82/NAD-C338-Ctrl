@@ -4,7 +4,7 @@
 
 M3 implements UI setup, a TCP client, and a media player status entity. M4
 controls passed 99 automated tests, lint, mypy, and supervised hardware
-acceptance. Version `1.2.0` includes Chromecast playback metadata in the
+acceptance. Version `1.3.0` includes Chromecast playback controls in the
 [repository](https://github.com/DBlade82/NAD-C338-Ctrl). Marketplace
 installation of beta.2 succeeded; update and HACS-specific installation
 validation remain in M5.
@@ -163,7 +163,12 @@ It also mirrors available title, artist, album, duration, and position. It
 subscribes to metadata, picture, and playback-state changes and clears them
 when the Cast entity becomes inactive or unavailable. The image remains served
 by its original provider, including Home Assistant's Cast image proxy when
-used. This does not control Cast or infer the amplifier's selected source.
+used. When the amplifier is on, the entity reports the Cast playback state so
+Home Assistant can advance the progress display. The separate `amplifier_power`
+attribute reports the amplifier's on/off state. Play, pause, next, and previous
+are forwarded to the selected Cast player only when it is active and reports
+support for the action. The integration does not infer the amplifier's selected
+source from Cast playback.
 
 ## Validation and release
 

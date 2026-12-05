@@ -4,7 +4,7 @@ Network-only Home Assistant integration for the NAD C 338 amplifier. Google
 Cast remains independent. This project is not affiliated with or endorsed by
 NAD; its icon is an original generic cyberpunk op-amp illustration.
 
-> **Release status:** Version `1.2.0` adds Chromecast playback metadata.
+> **Release status:** Version `1.3.0` adds Chromecast playback controls.
 > Core controls passed supervised hardware acceptance. The brightness client
 > passed simulated tests and supervised amplifier tests; the Home Assistant
 > brightness UI has not yet been verified on the amplifier.
@@ -19,8 +19,9 @@ NAD; its icon is an original generic cyberpunk op-amp illustration.
 - Display brightness select: off, low, normal, and bright, when reported by
   the amplifier. The integration attempts changes directly in standby.
 - Optional cover art, title, artist, album, and progress from a selected Google
-  Cast media player while it is playing, paused, or buffering. Home Assistant
-  UI verification remains pending.
+  Cast media player while it is playing, paused, or buffering. Play, pause,
+  next, and previous controls are available when supported by that player.
+  Home Assistant UI verification remains pending.
 - Optional software maximum volume and configurable volume increment (default
   2 dB). The actual dB value remains available even above the maximum.
 - Eight tested sources: Stream, Wireless, TV, Phono, Coax1, Coax2, Opt1, Opt2.
@@ -36,6 +37,11 @@ Brightness changes in standby do not deliberately wake the amplifier. If a
 device wakes unexpectedly, audio may resume above the configured limit before
 it can be checked; communication failure or cancellation can leave power and
 volume unverified.
+
+**Automation compatibility:** When the amplifier is on and the selected Cast
+player is active, the NAD media player reports `playing`, `paused`, or
+`buffering` instead of `on`. Automations that require an on/off-only value can
+use the `amplifier_power` attribute; availability is reported separately.
 
 ## Installation and setup
 
